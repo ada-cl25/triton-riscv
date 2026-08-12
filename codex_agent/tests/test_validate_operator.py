@@ -1,8 +1,17 @@
 from __future__ import annotations
 
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
-from codex_agent.validate_operator import classify_log, extract_error_excerpt
+from codex_agent.validate_operator import (
+    classify_log,
+    extract_error_excerpt,
+    load_completed_operators,
+    run_operator,
+)
 
 
 class ValidateOperatorTests(unittest.TestCase):
@@ -76,6 +85,72 @@ class ValidateOperatorTests(unittest.TestCase):
 
         self.assertEqual(len(excerpt), 1)
         self.assertIn("Dialect `linalg'", excerpt[0])
+
+    def test_run_operator_records_success_skip_and_timeout(self) -> None:
+        operator = {
+            "name": "smoke",
+            "implementation_file": "smoke.py",
+            "test_files": ["test_smoke.py"],
+            "validation_command": "printf '1 passed in 0.01s'",
+        }
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            results_dir = root / "results"
+            passed = run_operator(
+                operator,
+                repo_root=root,
+                results_dir=results_dir,
+                source_env=False,
+                dry_run=False,
+                timeout_seconds=5,
+            )
+            self.assertEqual(passed.status, "passed")
+            self.assertEqual(passed.exit_code, 0)
+            self.assertIn("1 passed", Path(passed.log_path).read_text())
+
+            skipped = run_operator(
+                {**operator, "validation_command": ""},
+                repo_root=root,
+                results_dir=results_dir,
+                source_env=False,
+                dry_run=False,
+                timeout_seconds=5,
+            )
+            self.assertEqual(skipped.status, "skipped")
+            self.assertEqual(skipped.failure_stage, "selection")
+
+            timeout = subprocess.TimeoutExpired(
+                cmd="slow",
+                timeout=1,
+                output=b"partial",
+            )
+            with patch(
+                "codex_agent.validate_operator.subprocess.run",
+                side_effect=timeout,
+            ):
+                failed = run_operator(
+                    operator,
+                    repo_root=root,
+                    results_dir=results_dir,
+                    source_env=False,
+                    dry_run=False,
+                    timeout_seconds=1,
+                )
+            self.assertEqual(failed.exit_code, 124)
+            self.assertEqual(failed.failure_stage, "timeout")
+            self.assertIn("TIMEOUT", Path(failed.log_path).read_text())
+
+    def test_load_completed_operators_ignores_planned_records(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "results.jsonl"
+            path.write_text(
+                '{"operator":"add","status":"passed"}\n'
+                '{"operator":"mul","status":"planned"}\n'
+                '{"operator":"sub","status":"failed"}\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(load_completed_operators(path), {"add", "sub"})
+            self.assertEqual(load_completed_operators(path.parent / "missing.jsonl"), set())
 
 
 if __name__ == "__main__":

@@ -294,7 +294,11 @@ def main() -> int:
             output_path = repo_root / output_path
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_text(content + "\n", encoding="utf-8")
-        print(f"wrote {output_path.relative_to(repo_root)}")
+        try:
+            display_path = output_path.relative_to(repo_root)
+        except ValueError:
+            display_path = output_path
+        print(f"wrote {display_path}")
     else:
         print(content)
     return 0

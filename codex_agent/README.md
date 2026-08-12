@@ -316,3 +316,32 @@ adds specification-driven generation and bounded repair for individual new or
 incomplete operators. It does not claim that every possible Triton operator is
 supported: complex layouts, dynamic contracts, unsupported dtypes, or missing
 compiler lowering may still stop at a diagnosed failure.
+
+## Test the Agent
+
+Run the fast unit and orchestration tests on any development machine:
+
+```sh
+python -m unittest discover -s codex_agent/tests -q
+```
+
+The suite covers target discovery, operator-to-test mapping, dry-run
+orchestration, result persistence, timeout handling, failure classification,
+status reporting, task preparation, contract auditing, and repair guards. It
+uses temporary repositories and mocked failures where a real compiler is not
+required.
+
+Before submitting changes that affect execution, run the same suite in the
+configured RISC-V environment and execute at least one representative operator
+through the complete agent:
+
+```sh
+source .venv/bin/activate
+source scripts/triton-riscv-env.sh
+python -m unittest discover -s codex_agent/tests -q
+python -m codex_agent.operator_agent \
+  --operator relu_and_mul --selection all --limit 1 --no-source-env
+```
+
+The second command verifies the real Triton-RISCV compile and execution path;
+the unit suite alone cannot establish backend compatibility.

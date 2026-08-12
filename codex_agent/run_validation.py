@@ -89,17 +89,28 @@ def run_target(
         log_dir.mkdir(parents=True, exist_ok=True)
         log_path = log_dir / f"{timestamp}-{slugify(target['path'])}.log"
 
-        completed = subprocess.run(
-            ["bash", "-lc", command],
-            cwd=repo_root,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            timeout=timeout_seconds,
-            check=False,
-        )
-        log_path.write_text(completed.stdout, encoding="utf-8")
-        exit_code = completed.returncode
+        try:
+            completed = subprocess.run(
+                ["bash", "-lc", command],
+                cwd=repo_root,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                timeout=timeout_seconds,
+                check=False,
+            )
+            output = completed.stdout
+            exit_code = completed.returncode
+        except subprocess.TimeoutExpired as exc:
+            stdout = exc.stdout or ""
+            stderr = exc.stderr or ""
+            if isinstance(stdout, bytes):
+                stdout = stdout.decode("utf-8", "replace")
+            if isinstance(stderr, bytes):
+                stderr = stderr.decode("utf-8", "replace")
+            output = stdout + stderr + f"\nTIMEOUT after {timeout_seconds} seconds\n"
+            exit_code = 124
+        log_path.write_text(output, encoding="utf-8")
 
     duration = time.monotonic() - start
     return ValidationResult(
@@ -202,7 +213,11 @@ def main() -> int:
             if result.exit_code not in (0, None):
                 failures += 1
 
-    print(f"wrote {results_path.relative_to(repo_root)}")
+    try:
+        display_path = results_path.relative_to(repo_root)
+    except ValueError:
+        display_path = results_path
+    print(f"wrote {display_path}")
     return 1 if failures else 0
 
 

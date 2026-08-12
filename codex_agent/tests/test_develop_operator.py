@@ -3,13 +3,17 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 from codex_agent.develop_operator import (
     audit_test_contract,
     choose_references,
     extract_pytest_summary,
     load_operator_spec,
+    main,
     may_repair,
     update_task_validation_record,
     unauthorized_changes,
@@ -253,6 +257,39 @@ def test_backward():
             content = task_path.read_text(encoding="utf-8")
 
             self.assertEqual(content.count("Autonomous Validation Record"), 1)
+
+    def test_prepare_only_generates_task_and_run_context(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            spec_path = root / "spec.json"
+            spec_path.write_text(json.dumps(valid_spec()), encoding="utf-8")
+            stdout = StringIO()
+            with patch(
+                "sys.argv",
+                [
+                    "develop-operator",
+                    "--spec",
+                    spec_path.as_posix(),
+                    "--repo-root",
+                    temp_dir,
+                    "--results-dir",
+                    "results",
+                    "--prepare-only",
+                ],
+            ), patch(
+                "codex_agent.develop_operator.run_preflight",
+                return_value={"status": "skipped", "reason": "test"},
+            ), redirect_stdout(stdout):
+                exit_code = main()
+
+            self.assertEqual(exit_code, 0)
+            task = root / "tasks/operators/tanh_and_mul.md"
+            self.assertTrue(task.exists())
+            self.assertIn("tanh_and_mul", task.read_text())
+            run_dirs = list((root / "results").iterdir())
+            self.assertEqual(len(run_dirs), 1)
+            self.assertTrue((run_dirs[0] / "operator-spec.json").exists())
+            self.assertTrue((run_dirs[0] / "references.json").exists())
 
 
 if __name__ == "__main__":
